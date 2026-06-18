@@ -1,0 +1,257 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+    <title>Askerlikten Kaçış - 3D</title>
+    <style>
+        body { margin: 0; padding: 0; overflow: hidden; background-color: #111; font-family: sans-serif; user-select: none; }
+        canvas { display: block; width: 100vw; height: 100vh; }
+
+        /* EKRAN ÜSTÜNDEKİ ÇEMBER BARLARININ TASARIMI (UI) */
+        #ui-konteyner { position: absolute; top: 10px; right: 10px; display: flex; gap: 15px; background: rgba(0,0,0,0.5); padding: 10px; border-radius: 10px; }
+        .bar-kutu { display: flex; flex-direction: column; align-items: center; color: white; font-size: 11px; font-weight: bold; }
+        
+        .svg-cember { width: 50px; height: 50px; transform: rotate(-90deg); }
+        .svg-cember circle { fill: none; stroke-width: 6; stroke-linecap: round; }
+        .cember-arka { stroke: #333; }
+        
+        /* Bar Renkleri */
+        #enerji-bar { stroke: #ffcc00; transition: stroke-dashoffset 0.1s; }
+        #aclik-bar { stroke: #ff5500; transition: stroke-dashoffset 0.1s; }
+        #su-bar { stroke: #00aaff; transition: stroke-dashoffset 0.1s; }
+        #hava-bar { stroke: #00ff55; transition: stroke-dashoffset 0.1s; }
+
+        /* SANAL DOKUNMATİK HAREKET TUŞU (JOYSTICK) */
+        #joystick-alani { position: absolute; bottom: 40px; left: 40px; width: 120px; height: 120px; background: rgba(255,255,255,0.1); border: 2px solid rgba(255,255,255,0.3); border-radius: 50%; display: flex; align-items: center; justify-content: center; touch-action: none; }
+        #joystick-tusu { width: 50px; height: 50px; background: rgba(255,255,255,0.5); border-radius: 50%; position: absolute; transition: transform 0.05s linear; }
+
+        /* BİLGİLENDİRME YAZISI */
+        #bilgi-ekrani { position: absolute; bottom: 20px; right: 20px; color: white; background: rgba(0,0,0,0.7); padding: 10px; border-radius: 50px; font-size: 14px; pointer-events: none; }
+    </style>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+</head>
+<body>
+
+    <div id="ui-konteyner">
+        <div class="bar-kutu">
+            <svg class="svg-cember"><circle class="cember-arka" cx="25" cy="25" r="20"/><circle id="enerji-bar" cx="25" cy="25" r="20"/></svg>
+            <span>ENERJİ</span>
+        </div>
+        <div class="bar-kutu">
+            <svg class="svg-cember"><circle class="cember-arka" cx="25" cy="25" r="20"/><circle id="aclik-bar" cx="25" cy="25" r="20"/></svg>
+            <span>AÇLIK</span>
+        </div>
+        <div class="bar-kutu">
+            <svg class="svg-cember"><circle class="cember-arka" cx="25" cy="25" r="20"/><circle id="su-bar" cx="25" cy="25" r="20"/></svg>
+            <span>SU</span>
+        </div>
+        <div class="bar-kutu">
+            <svg class="svg-cember"><circle class="cember-arka" cx="25" cy="25" r="20"/><circle id="hava-bar" cx="25" cy="25" r="20"/></svg>
+            <span>HAVA</span>
+        </div>
+    </div>
+
+    <div id="joystick-alani">
+        <div id="joystick-tusu"></div>
+    </div>
+
+    <div id="bilgi-ekrani">Kışladan kaç, Muhittin Abi'ye ulaş!</div>
+
+    <script>
+        // --- 1. OYUN DÜNYASI VE AYARLAR ---
+        const scene = new THREE.Scene();
+        scene.background = new THREE.Color(0x223344); // Gece havası
+        scene.fog = new THREE.FogExp2(0x223344, 0.03);
+
+        const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
+        const renderer = new THREE.WebGLRenderer({ antialias: true });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        document.body.appendChild(renderer.domElement);
+
+        // Işıklandırma
+        const light = new THREE.AmbientLight(0x555555);
+        scene.add(light);
+        const directionalLight = new THREE.DirectionalLight(0xffffff, 0.5);
+        directionalLight.position.set(0, 20, 10);
+        scene.add(directionalLight);
+
+        // Yer Parçası (Kışla Zemini)
+        const zeminGeo = new THREE.PlaneGeometry(200, 200);
+        const zeminMat = new THREE.MeshStandardMaterial({ color: 0x334433 }); // Yeşilimsi askeri zemin
+        const zemin = new THREE.Mesh(zeminGeo, zeminMat);
+        zemin.rotation.x = -Math.PI / 2;
+        scene.add(zemin);
+
+        // --- 2. KARAKTERLERİN OLUŞTURULMASI ---
+        
+        // Oyuncu (Yeşil Küp)
+        const oyuncuGeo = new THREE.BoxGeometry(1, 2, 1);
+        const oyuncuMat = new THREE.MeshStandardMaterial({ color: 0x00ff00 });
+        const oyuncu = new THREE.Mesh(oyuncuGeo, oyuncuMat);
+        oyuncu.position.set(0, 1, 0);
+        scene.add(oyuncu);
+
+        // Komutan (Kırmızı Küp)
+        const komutanGeo = new THREE.BoxGeometry(1.2, 2.2, 1.2);
+        const komutanMat = new THREE.MeshStandardMaterial({ color: 0xff0000 });
+        const komutan = new THREE.Mesh(komutanGeo, komutanMat);
+        komutan.position.set(0, 1.1, -30); // Uzakta başlıyor
+        scene.add(komutan);
+
+        // Dönerci Muhittin Abi'nin Dükkanı (Mavi Büyük Kulübe ve Güvenli Alan)
+        const dukkanGeo = new THREE.BoxGeometry(6, 4, 6);
+        const dukkanMat = new THREE.MeshStandardMaterial({ color: 0x0000ff }); // Güvenli mavi bölge dükkan
+        const dukkan = new THREE.Mesh(dukkanGeo, dukkanMat);
+        dukkan.position.set(20, 2, -20);
+        scene.add(dukkan);
+
+        // --- 3. DEĞİŞKENLER VE DURUMLAR ---
+        let barlar = { enerji: 100, aclik: 100, su: 100, hava: 100 };
+        let guvenliAlandaMi = false;
+        let oyuncuHizi = 0.15;
+        let komutanHizi = 0.11;
+        let oyunBitti = false;
+
+        // Çember bar hesaplama fonksiyonu (Çevresi = 2 * PI * r -> 2 * 3.14 * 20 = 126)
+        const cemberCevresi = 126;
+        function bariguncelle(id, deger) {
+            const element = document.getElementById(id);
+            const offset = cemberCevresi - (deger / 100) * cemberCevresi;
+            element.style.strokeDasharray = cemberCevresi;
+            element.style.strokeDashoffset = offset;
+        }
+
+        // --- 4. TABLET JOYSTICK (DOKUNMATİK HAREKET) SİSTEMİ ---
+        const joystickAlani = document.getElementById('joystick-alani');
+        const joystickTusu = document.getElementById('joystick-tusu');
+        let moveX = 0, moveZ = 0;
+        let joystickAktif = false;
+        let startX, startY;
+
+        joystickAlani.addEventListener('touchstart', (e) => {
+            joystickAktif = true;
+            const t = e.touches[0];
+            startX = t.clientX;
+            startY = t.clientY;
+        });
+
+        joystickAlani.addEventListener('touchmove', (e) => {
+            if (!joystickAktif) return;
+            const t = e.touches[0];
+            let dx = t.clientX - startX;
+            let dy = t.clientY - startY;
+            
+            // Tuşun çember dışına taşmasını engelleme limitleri
+            const mesafe = Math.min(Math.sqrt(dx*dx + dy*dy), 45);
+            const aci = Math.atan2(dy, dx);
+            
+            let x = Math.cos(aci) * mesafe;
+            let y = Math.sin(aci) * mesafe;
+            
+            joystickTusu.style.transform = `translate(${x}px, ${y}px)`;
+            
+            // Hareket yönlerini ata
+            moveX = Math.cos(aci) * (mesafe / 45);
+            moveZ = Math.sin(aci) * (mesafe / 45);
+        });
+
+        joystickAlani.addEventListener('touchend', () => {
+            joystickAktif = false;
+            joystickTusu.style.transform = `translate(0px, 0px)`;
+            moveX = 0;
+            moveZ = 0;
+        });
+
+        // --- 5. ANA OYUN DÖNGÜSÜ (HER SANİYE ÇALIŞIR) ---
+        function animate() {
+            requestAnimationFrame(animate);
+            if (oyunBitti) return;
+
+            // Oyuncuyu Hareket Ettir (Joystick verilerine göre)
+            oyuncu.position.x += moveX * oyuncuHizi;
+            oyuncu.position.z += moveZ * oyuncuHizi;
+
+            // Kamerayı oyuncunun arkasına sabitle (TPS Takip)
+            camera.position.set(oyuncu.position.x, oyuncu.position.y + 6, oyuncu.position.z + 10);
+            camera.lookAt(oyuncu.position);
+
+            // Muhittin Abi Güvenli Alan Kontrolü (Mesafe Kontrolü)
+            let dukkanMesafesi = oyuncu.position.distanceTo(dukkan.position);
+            if (dukkanMesafesi < 5) {
+                if (!guvenliAlandaMi) {
+                    guvenliAlandaMi = true;
+                    document.getElementById('bilgi-ekrani').innerText = "Muhittin Abinin yanındasın! Döner enerji verdi!";
+                    document.getElementById('bilgi-ekrani').style.background = "rgba(0,150,0,0.8)";
+                    oyuncuHizi = 0.25; // Döner yiyince hız patlaması!
+                }
+            } else {
+                if (guvenliAlandaMi) {
+                    guvenliAlandaMi = false;
+                    document.getElementById('bilgi-ekrani').innerText = "Dükkandan çıktın! Komutan peşinde!";
+                    document.getElementById('bilgi-ekrani').style.background = "rgba(0,0,0,0.7)";
+                    // 4 saniye sonra dönerin etkisi geçsin, hız normale dönsün
+                    setTimeout(() => { oyuncuHizi = 0.15; }, 4000);
+                }
+            }
+
+            // Komutan Yapay Zekası (Oyuncuyu Kovalama)
+            if (!guvenliAlandaMi) {
+                // Komutan oyuncuya doğru yönelir ve koşar
+                komutan.lookAt(oyuncu.position);
+                komutan.translateZ(komutanHizi);
+                
+                // Yakalanma Kontrolü
+                let komutanMesafesi = komutan.position.distanceTo(oyuncu.position);
+                if (komutanMesafesi < 1.5) {
+                    oyunBitti = true;
+                    document.getElementById('bilgi-ekrani').innerText = "YAKALANDIN! Komutan seni disipline yolladı!";
+                    document.getElementById('bilgi-ekrani').style.background = "rgba(200,0,0,0.9)";
+                }
+            } else {
+                // Oyuncu güvenli alandaysa komutan dükkanın sınırında sinirle bekler
+                komutan.lookAt(dukkan.position);
+            }
+
+            // Barların Azalma ve Dolma Mantığı
+            if (!guvenliAlandaMi) {
+                barlar.aclik = Math.max(0, barlar.aclik - 0.05);
+                barlar.su = Math.max(0, barlar.su - 0.08);
+                
+                // Hareket ediyorsa enerji harca
+                if (moveX !== 0 || moveZ !== 0) {
+                    barlar.enerji = Math.max(0, barlar.enerji - 0.1);
+                }
+
+                // Açlık veya su biterse can/enerji gider
+                if (barlar.aclik <= 0 || barlar.su <= 0) {
+                    barlar.enerji = Math.max(0, barlar.enerji - 0.2);
+                }
+            } else {
+                // Muhittin Abinin dükkanında her şey hızla dolar!
+                barlar.enerji = Math.min(100, barlar.enerji + 0.5);
+                barlar.aclik = Math.min(100, barlar.aclik + 0.4);
+                barlar.su = Math.min(100, barlar.su + 0.4);
+            }
+
+            // Barları Ekrana Yansıt
+            bariguncelle('enerji-bar', barlar.enerji);
+            bariguncelle('aclik-bar', barlar.aclik);
+            bariguncelle('su-bar', barlar.su);
+            bariguncelle('hava-bar', barlar.hava);
+
+            renderer.render(scene, camera);
+        }
+
+        // Ekran boyutu değiştiğinde oyunu bozma ayarı
+        window.addEventListener('resize', () => {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        });
+
+        // Oyunu Başlat
+        animate();
+    </script>
+</body>
+</html>
